@@ -1,0 +1,11 @@
+idf_component_register(SRCS "main.c"
+                            "app_dvp.c"
+                            "app_cv.c"
+                            "bsp_system.c"
+                            "bsp_wifi.c"
+                            "bsp_tcp.c"
+                            "bsp_web.c"
+                            "bsp_pir.c"
+                            "bsp_storage.c"
+                    INCLUDE_DIRS "."
+                    REQUIRES esp_wifi esp_http_server nvs_flash lwip driver esp_driver_gpio mbedtls)

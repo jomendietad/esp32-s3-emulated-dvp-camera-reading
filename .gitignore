@@ -1,0 +1,13 @@
+# ESP-IDF Build Artifacts
+build/
+sdkconfig
+sdkconfig.old
+dependencies.lock
+managed_components/
+
+# Visual Studio Code / IDE
+.vscode/
+.devcontainer/
+
+# Archivos de credenciales privadas (CRÍTICO)
+main/secrets.h
