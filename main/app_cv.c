@@ -1,5 +1,5 @@
 #include "app_cv.h"
-#include "bsp_placa.h" // For access to BSP_Storage
+#include "bsp_placa.h" 
 #include <string.h>
 
 #define RECOGNITION_THRESHOLD 150000 
@@ -47,24 +47,19 @@ static void extract_face_features(uint16_t* fb, int f_width, int box_x, int box_
 
 void App_CV_ResetMemory(void) 
 {
-    // 1. Borrar la partición de la memoria Flash
     BSP_Storage_Clear();
-    
-    // 2. Reiniciar las banderas lógicas de la RAM
     is_user_registered = false;
     training_frames = 0;
-    
-    // 3. Limpiar el arreglo del template con ceros
     memset(known_user_template, 0, TEMPLATE_SIZE);
+    BSP_LED_SetColor(0, 0, 0); // Turn off LED on reset
 }
 
 void App_CV_ProcessFrame(uint8_t* frame_buffer, int width, int height, bool motion_detected) 
 {
-    // --- Initialization and loading from Flash ---
     if (!cv_is_initialized) {
         BSP_Storage_Init();
         if (BSP_Storage_LoadTemplate(known_user_template, TEMPLATE_SIZE)) {
-            is_user_registered = true; // Skip training if found in Flash
+            is_user_registered = true; 
         }
         cv_is_initialized = true;
     }
@@ -72,6 +67,7 @@ void App_CV_ProcessFrame(uint8_t* frame_buffer, int width, int height, bool moti
     uint16_t* pixels = (uint16_t*)frame_buffer;
     int min_x = width, min_y = height, max_x = 0, max_y = 0;
     int skin_pixels_count = 0;
+    bool face_is_tracked = false; // Tracks if a face is present in the current frame
 
     for (int y = 0; y < height; y+=2) { 
         for (int x = 0; x < width; x+=2) {
@@ -83,10 +79,8 @@ void App_CV_ProcessFrame(uint8_t* frame_buffer, int width, int height, bool moti
             if (r > 95 && g > 40 && b > 20 && (r > g) && (r > b) && (r_g_diff > 15)) {
                 if (x < min_x) min_x = x; 
                 if (y < min_y) min_y = y;
-                
                 if (x > max_x) max_x = x; 
                 if (y > max_y) max_y = y;
-                
                 skin_pixels_count++;
             }
         }
@@ -99,6 +93,7 @@ void App_CV_ProcessFrame(uint8_t* frame_buffer, int width, int height, bool moti
         
         if (box_w > 20 && box_h > 20) 
         {
+            face_is_tracked = true;
             uint8_t current_features[100];
             extract_face_features(pixels, width, min_x, min_y, box_w, box_h, current_features);
 
@@ -108,10 +103,11 @@ void App_CV_ProcessFrame(uint8_t* frame_buffer, int width, int height, bool moti
                 if (training_frames > 5) {
                     memcpy(known_user_template, current_features, TEMPLATE_SIZE);
                     is_user_registered = true;
-                    // --- Save the template physically to Flash ---
                     BSP_Storage_SaveTemplate(known_user_template, TEMPLATE_SIZE);
                 }
-                draw_bounding_box(pixels, width, height, min_x, min_y, box_w, box_h, 0x001F); // Blue
+                
+                BSP_LED_SetColor(0, 0, 255); // Blue (Registering)
+                draw_bounding_box(pixels, width, height, min_x, min_y, box_w, box_h, 0x001F);
             } 
             else 
             {
@@ -123,7 +119,19 @@ void App_CV_ProcessFrame(uint8_t* frame_buffer, int width, int height, bool moti
 
                 bool face_is_known = (difference < RECOGNITION_THRESHOLD);
                 bool access_granted = (face_is_known && motion_detected);
-                uint16_t box_color = access_granted ? 0x07E0 : (face_is_known ? 0xFFE0 : 0xF800);
+                
+                uint16_t box_color;
+
+                if (access_granted) {
+                    box_color = 0x07E0;
+                    BSP_LED_SetColor(0, 255, 0); // Green (Access Granted)
+                } else if (face_is_known) {
+                    box_color = 0xFFE0;
+                    BSP_LED_SetColor(255, 255, 0); // Yellow (Waiting for PIR)
+                } else {
+                    box_color = 0xF800;
+                    BSP_LED_SetColor(255, 0, 0); // Red (Unknown Face)
+                }
 
                 draw_bounding_box(pixels, width, height, min_x, min_y, box_w, box_h, box_color);
                 
@@ -142,5 +150,10 @@ void App_CV_ProcessFrame(uint8_t* frame_buffer, int width, int height, bool moti
                 }
             }
         }
+    }
+
+    // If nobody is in front of the camera, turn off the LED to save power and be discreet
+    if (!face_is_tracked) {
+        BSP_LED_SetColor(0, 0, 0);
     }
 }

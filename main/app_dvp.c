@@ -28,7 +28,10 @@ void App_Init(void)
     // 3. Initialize PIR sensor
     BSP_PIR_Init();
     
-    // 4. Allocate PSRAM memory
+    // 4. Initialize LED
+    BSP_LED_Init();
+
+    // 5. Allocate PSRAM memory
     rx_buffer = BSP_Memory_AllocatePSRAM(FRAME_SIZE);
 }
 
