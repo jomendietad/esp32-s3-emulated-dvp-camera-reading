@@ -1,82 +1,90 @@
-# ESP32-S3 Facial Recognition Access Control
+# ESP32-S3 Facial Recognition & Biometric Access Control
 
-Este repositorio contiene el firmware para un sistema de control de acceso biométrico basado en una placa de desarrollo ESP32-S3 UNO N16R8. El sistema recibe un flujo de video en bruto vía TCP desde un entorno Linux (Fedora), procesa los fotogramas en la memoria PSRAM y utiliza heurísticas de visión computacional pura en C para la detección y el reconocimiento facial, validando físicamente el acceso mediante un sensor PIR.
+Este repositorio contiene el firmware de alto rendimiento para un sistema de control de acceso biométrico basado en la placa **ESP32-S3 UNO N16R8**. El sistema procesa un flujo de video RGB565 inyectado vía TCP, utilizando una arquitectura multihilo para garantizar la estabilidad del streaming y la precisión del reconocimiento facial en tiempo real.
 
 ## Características Principales
 
-*   **Flujo de Video en Tiempo Real:** Emulación de acceso directo a memoria (DMA) inyectando fotogramas RGB565 desde la red (TCP puro en el puerto 5001) directamente a la memoria externa PSRAM.
-*   **Visión Computacional Ligera (`app_cv`):**
-    *   Detección de rostros mediante análisis matemático heurístico de agrupaciones de color de piel.
-    *   Reconocimiento facial basado en el cálculo de la Suma de Diferencias al Cuadrado (SSD) contra una matriz de características de 10x10.
-*   **Validación Física de Dos Factores:** El sistema requiere tanto una coincidencia biométrica visual como la detección de movimiento térmico a través de un sensor PIR (HC-SR501) para conceder el acceso (previniendo *spoofing* con fotografías).
-*   **Persistencia No Volátil (NVS):** Las plantillas faciales se escriben de manera segura en la memoria Flash interna de 16 MB, sobreviviendo a reinicios físicos y cortes de energía.
-*   **Autenticación Web Segura:** Implementación de *HTTP Basic Authentication* (codificación Base64 mediante `mbedtls`) estructurada mediante *middleware* para proteger los endpoints de video (`/raw`) y administración (`/reset`) contra accesos no autorizados en la red local.
-*   **Concurrencia y RTOS:** Implementación nativa con temporizadores no bloqueantes de FreeRTOS (`xTaskGetTickCount`) y directivas *Yield* (`vTaskDelay`) para maximizar los fotogramas por segundo (FPS) sin disparar el Watchdog Timer.
+### **Optimización Multicore (Dual-Core RTOS):**
+* **Core 0:** Gestiona exclusivamente la conectividad (Stack Wi-Fi, Stack TCP/IP y Servidor Web). Esto evita latencias en la red causadas por el procesamiento de imagen.
+* **Core 1:** Dedicado al motor de Visión Computacional (`app_cv`) y la captura de datos. Se eliminan los reinicios por Watchdog al aislar la carga computacional pesada.
+
+
+### **Visión Computacional Ligera (`app_cv`):**
+* Detección de rostros mediante análisis heurístico de color de piel.
+* Reconocimiento facial basado en el cálculo de la Suma de Diferencias al Cuadrado (SSD) contra matrices de características de 10x10.
+
+
+### **Retroalimentación Visual (LED RGB Inteligente):** Integración del LED direccionable WS2812 (GPIO 48) para indicar el estado del sistema sin necesidad de monitores externos:
+* 🔵 **Azul:** Modo de entrenamiento (extrayendo características a NVS).
+* 🟡 **Amarillo:** Rostro reconocido, esperando validación física del sensor PIR.
+* 🟢 **Verde:** Acceso concedido (Biometría + Presencia confirmadas).
+* 🔴 **Rojo:** Rostro desconocido o acceso denegado.
+
+
+### **Validación Física (Anti-Spoofing):** Uso de sensor PIR (HC-SR501) para asegurar que el sujeto sea una entidad térmica real, evitando el bypass mediante fotografías.
+* **Persistencia en NVS:** Almacenamiento seguro de plantillas faciales en la Flash de 16MB, persistentes a reinicios.
+* **Seguridad Web:** Panel de monitoreo protegido con **HTTP Basic Authentication** (mbedtls) para los endpoints de streaming (`/raw`) y control (`/reset`).
 
 ## Arquitectura Modular de 3 Capas
 
-El proyecto sigue un estándar de codificación riguroso mediante una arquitectura modular de tres niveles, aislando el hardware de la lógica de negocio:
+El proyecto sigue un estándar de diseño estrictamente modular:
 
-1.  **Capa BSP (Board Support Package):**
-    *   Gestiona el hardware, las interfaces, la criptografía y la red. Es el único nivel autorizado para interactuar con los registros o utilizar bibliotecas nativas del fabricante de ESP-IDF.
-    *   *Módulos:* `bsp_system`, `bsp_wifi`, `bsp_tcp`, `bsp_web`, `bsp_pir`, `bsp_storage`. Todo agrupado y expuesto a través de `bsp_placa.h`.
-2.  **Capa App (Business Logic):**
-    *   Contiene la inteligencia del sistema y el enrutamiento de red de alto nivel. Totalmente agnóstica al hardware.
-    *   *Módulos:* `app_dvp` (controlador del flujo de red principal), `app_cv` (motor de visión computacional). Agrupados en `app.h`.
-3.  **Capa Main:**
-    *   Un archivo de entrada estrictamente limpio que incluye únicamente la capa de aplicación e inicializa el bucle infinito ejecutando `App_Init()` y `App_Task()`.
+### 1. **BSP (Board Support Package):** Única capa con acceso a registros y librerías del fabricante.
+* *Módulos:* `bsp_system`, `bsp_wifi`, `bsp_tcp`, `bsp_web`, `bsp_pir`, `bsp_storage`, `bsp_led` (control de `led_strip`).
+
+
+### 2. **App (Business Logic):** Lógica de procesamiento y flujo de datos, agnóstica al hardware.
+* *Módulos:* `app_dvp` (gestor de flujo de red), `app_cv` (motor de visión).
+
+
+### 3. **Main:** Inicializa el hardware y lanza la tarea de aplicación anclada al Core 1 mediante `xTaskCreatePinnedToCore`.
 
 ## Requisitos de Hardware
 
-*   **Microcontrolador:** ESP32-S3 (Formato UNO N16R8).
-*   **Sensor Físico:** Módulo HC-SR501 PIR (Señal de salida conectada al GPIO 4).
-*   **Estación de Transmisión:** Computadora portátil ejecutando Fedora Linux con un script de Python que empaqueta y emite el flujo de la cámara web.
+* **MCU:** ESP32-S3 (8MB PSRAM / 16MB Flash).
+* **Sensor PIR:** Conectado al **GPIO 4**.
+* **LED RGB (Integrado):** WS2812 conectado al **GPIO 48**.
+* **Estación de Video:** Computadora con Fedora Linux emitiendo flujo RAW RGB565 por TCP al puerto 5001.
 
 ## Configuración y Privacidad
 
-Para compilar el proyecto y evitar la filtración de credenciales en el control de versiones, es indispensable crear un archivo `secrets.h` en el directorio `main/`.
+Es indispensable crear el archivo `main/secrets.h` para habilitar la compilación:
 
-1. Copia el archivo de plantilla proporcionado:
-   ```bash
-   cp main/secrets.example.h main/secrets.h
-
-2. Edita `main/secrets.h` con las credenciales reales de tu red, la IP de tu estación de transmisión y las credenciales de administrador para el portal web:
 ```c
 #pragma once
-
-// Wi-Fi Credentials
-#define WIFI_SSID       "TU_RED"
-#define WIFI_PASS       "TU_PASSWORD"
-
-// Server Configuration
+#define WIFI_SSID       "YOUR_SSID"
+#define WIFI_PASS   "YOUR_PASSWORD"
 #define FEDORA_SERVER_IP "TU_IP_DEL_SERVIDOR"
-
 // Web Portal Credentials
 #define WEB_USER "TU_USUARIO"
 #define WEB_PASS "TU_CONTRASENA"
-```
-## Compilación y Ejecución
 
-El código fuente está diseñado para ser compilado bajo el entorno de **ESP-IDF v6.0.1**.
+```
+
+## Compilación y Despliegue
+
+El proyecto utiliza **ESP-IDF v6.0.1**. Es necesario añadir la dependencia para el LED direccionable antes de compilar:
 
 ```bash
+# Añadir componente de LED Strip
+idf.py add-dependency "espressif/led_strip^3.0.0"
+
+# Compilar y Flashear
 idf.py build
 idf.py -p /dev/ttyUSB0 flash monitor
 
 ```
 
-## Guía de Interfaz Visual
+## Guía de Estados (Interfaz Visual y LED)
 
-1. **Seguridad de Acceso:** Al ingresar a la IP asignada a la placa, el navegador desplegará una solicitud nativa de autenticación. Ingrese el usuario y contraseña definidos en el archivo de configuración.
-2. **Fase de Registro (Caja Azul):** Al encender con la memoria NVS vacía, colóquese frente a la lente. El sistema extraerá un mapa de características y lo fijará en la memoria Flash.
-3. **Fase de Reconocimiento:**
-* **Caja Amarilla ('W' - Esperando):** Se reconoce el rostro visualmente, pero el sensor PIR no registra alteración térmica (presencia física no validada).
-* **Caja Verde ('A' - Acceso):** Rostro conocido y movimiento físico confirmado. Acceso concedido.
-* **Caja Roja ('U' - Desconocido):** La Suma de Diferencias al Cuadrado (SSD) supera el umbral matemático permitido.
-
-
-4. **Restablecimiento Administrativo:** Para forzar el aprendizaje de un nuevo rostro, presione el botón "Retrain Face" en el portal web autenticado. Esto desencadenará el borrado asíncrono de la memoria Flash.
+| Estado | Color LED | UI (Bounding Box) | Descripción |
+| --- | --- | --- | --- |
+| **Standby** | Apagado | Gris | Esperando conexión de streaming. |
+| **Training** | Azul | Azul | Capturando mapa de características faciales. |
+| **Waiting** | Amarillo | Amarillo ('W') | Rostro validado, esperando pulso del PIR. |
+| **Granted** | Verde | Verde ('A') | Acceso concedido; relevador/seguro activado. |
+| **Denied** | Rojo | Rojo ('U') | Rostro no coincide con la base de datos. |
 
 ## Autor
 
-Desarrollado por Johan Sebastian Mendieta Dilbert como un proyecto de prueba de concepto abarcando diseño de sistemas embebidos, procesamiento digital de imágenes en C, redes TCP en bruto, seguridad web y arquitecturas RTOS de alta eficiencia.
+Desarrollado por **Johan Sebastian Mendieta Dilbert**. Este proyecto es una Prueba de Concepto (PoC) avanzada que integra procesamiento distribuido, seguridad de red y sistemas embebidos de tiempo real bajo estándares de ingeniería electrónica.
